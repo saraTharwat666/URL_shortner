@@ -1,0 +1,27 @@
+groups:
+  - name: url_shortener_alerts
+    rules:
+
+      - alert: ServiceDown
+        expr: up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ $labels.job }} is down!"
+
+      - alert: RedisHighMemory
+        expr: redis_memory_used_bytes > 200000000
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis memory is high: {{ $value }} bytes"
+
+      - alert: MySQLHighConnections
+        expr: mysql_global_status_threads_connected > 100
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MySQL has too many connections: {{ $value }}"

@@ -1,0 +1,172 @@
+services:
+  # app service — Laravel PHP-FPM
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: url_app
+    env_file:
+      - .env
+    volumes:
+      - ./app:/var/www/html
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php-fpm", "-t"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - url_network
+
+  # mysql service to store URL data
+  mysql:
+    image: mysql:8.0
+    container_name: url_mysql
+    env_file:
+      - .env
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_DATABASE}
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      retries: 5
+    networks:
+      - url_network
+
+  # nginx service to serve the Laravel application
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: url_nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d
+      - ./nginx/ssl:/etc/nginx/ssl
+      - ./app:/var/www/html
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - url_network
+
+  # redis service for caching and rate limiting
+  redis:
+    image: redis:7.2-alpine
+    container_name: url_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 5
+    networks:
+      - url_network
+
+  # redis exporter for prometheus
+  redis_exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: url_redis_exporter
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    ports:
+      - "9121:9121"
+    depends_on:
+      - redis
+    networks:
+      - url_network
+
+  # mysql exporter for prometheus
+  mysql_exporter:
+    image: prom/mysqld-exporter:latest
+    container_name: url_mysql_exporter
+    command:
+      - "--config.my-cnf=/etc/mysql/.my.cnf"
+      - "--mysqld.address=mysql:3306"
+    volumes:
+      - ./mysql/my.cnf:/etc/mysql/.my.cnf:ro
+    ports:
+      - "9104:9104"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - url_network
+
+  # nginx exporter for prometheus
+  nginx_exporter:
+    image: nginx/nginx-prometheus-exporter:latest
+    container_name: url_nginx_exporter
+    command:
+      - --nginx.scrape-uri=http://nginx/stub_status
+    ports:
+      - "9113:9113"
+    depends_on:
+      - nginx
+    networks:
+      - url_network
+
+  # prometheus service to scrape metrics
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: url_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml
+      - prometheus_data:/prometheus
+    networks:
+      - url_network
+
+  # grafana service to visualize metrics
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: url_grafana
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER}
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - url_network
+
+  # alertmanager service
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: url_alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    networks:
+      - url_network
+
+networks:
+  url_network:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
